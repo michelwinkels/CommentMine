@@ -2,6 +2,11 @@ from pydantic_settings import BaseSettings
 from typing import Literal
 
 
+import os
+
+_backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
 class Settings(BaseSettings):
     # AI
     openai_api_key: str = ""
@@ -14,7 +19,7 @@ class Settings(BaseSettings):
     reddit_user_agent: str = "CommentMine/0.1"
 
     # Database
-    database_url: str = "sqlite:///./commentmine.db"
+    database_url: str = f"sqlite:///{os.path.join(_backend_dir, 'commentmine.db')}"
 
     # Scraping
     scrape_interval_minutes: int = 60

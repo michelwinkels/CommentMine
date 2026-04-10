@@ -81,6 +81,10 @@ class RawComment(Base):
         "Opportunity", secondary=opportunity_comments, back_populates="comments"
     )
 
+    @property
+    def source_name(self) -> str | None:
+        return self.source.name if self.source else None
+
 
 class Opportunity(Base):
     __tablename__ = "opportunities"

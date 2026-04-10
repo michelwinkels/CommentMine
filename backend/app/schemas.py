@@ -30,6 +30,7 @@ class SourceOut(BaseModel):
 class CommentOut(BaseModel):
     id: int
     source_id: int
+    source_name: Optional[str] = None
     external_id: str
     content: str
     author: Optional[str]
@@ -97,7 +98,11 @@ class DashboardStats(BaseModel):
 # ---------- Scrape ----------
 class ScrapeRequest(BaseModel):
     subreddits: list[str] = Field(
-        default=["SaaS", "startups", "Entrepreneur", "AppIdeas", "SomebodyMakeThis"],
+        default=[
+            "SaaS", "startups", "Entrepreneur", "AppIdeas",
+            "SomebodyMakeThis", "indiehackers", "smallbusiness",
+            "Lightbulb", "startup_ideas",
+        ],
         description="Subreddits to scrape",
     )
     limit: int = Field(default=100, ge=1, le=500)
@@ -110,7 +115,7 @@ class ScrapeResult(BaseModel):
 
 
 class AnalyzeRequest(BaseModel):
-    max_comments: int = Field(default=50, ge=1, le=200)
+    max_comments: int = Field(default=50, ge=1, le=2000)
 
 
 class AnalyzeResult(BaseModel):

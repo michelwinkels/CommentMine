@@ -2,11 +2,11 @@
 
 from typing import Optional
 from fastapi import APIRouter, Depends, Query, HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, subqueryload
 from sqlalchemy import desc
 
 from app.database import get_db
-from app.models import Opportunity, OpportunityStatus, BusinessModel
+from app.models import Opportunity, OpportunityStatus, BusinessModel, RawComment
 from app.schemas import OpportunityOut, OpportunityDetail, OpportunityUpdate
 
 router = APIRouter(prefix="/api/opportunities", tags=["opportunities"])
@@ -40,7 +40,12 @@ def list_opportunities(
 
 @router.get("/{opportunity_id}", response_model=OpportunityDetail)
 def get_opportunity(opportunity_id: int, db: Session = Depends(get_db)):
-    opp = db.query(Opportunity).filter(Opportunity.id == opportunity_id).first()
+    opp = (
+        db.query(Opportunity)
+        .options(subqueryload(Opportunity.comments).joinedload(RawComment.source))
+        .filter(Opportunity.id == opportunity_id)
+        .first()
+    )
     if not opp:
         raise HTTPException(status_code=404, detail="Opportunity not found")
     return opp

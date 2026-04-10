@@ -18,6 +18,20 @@ import {
 import clsx from "clsx";
 
 // ---------- Types ----------
+interface Comment {
+  id: number;
+  source_id: number;
+  source_name: string | null;
+  external_id: string;
+  content: string;
+  author: string | null;
+  url: string | null;
+  upvotes: number;
+  parent_title: string | null;
+  timestamp: string | null;
+  scraped_at: string;
+}
+
 interface Opportunity {
   id: number;
   title: string;
@@ -35,6 +49,7 @@ interface Opportunity {
   status: string;
   total_score: number;
   created_at: string;
+  comments?: Comment[];
 }
 
 interface DashboardStats {
@@ -225,16 +240,30 @@ function OpportunityDetail({
   opp: Opportunity;
   onClose: () => void;
 }) {
+  const [detail, setDetail] = useState<Opportunity | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(true);
+
+  useEffect(() => {
+    setLoadingDetail(true);
+    fetchJSON<Opportunity>(`/opportunities/${opp.id}`)
+      .then((d) => setDetail(d))
+      .catch(() => setDetail(opp))
+      .finally(() => setLoadingDetail(false));
+  }, [opp.id]);
+
+  const data = detail || opp;
+  const comments = data.comments || [];
+
   let competitors: string[] = [];
   try {
-    competitors = opp.competitors ? JSON.parse(opp.competitors) : [];
+    competitors = data.competitors ? JSON.parse(data.competitors) : [];
   } catch {
-    competitors = opp.competitors ? [opp.competitors] : [];
+    competitors = data.competitors ? [data.competitors] : [];
   }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-      <div className="glass-card max-w-2xl w-full max-h-[90vh] overflow-auto p-8 relative">
+      <div className="glass-card max-w-3xl w-full max-h-[90vh] overflow-auto p-8 relative">
         <button
           onClick={onClose}
           className="absolute top-4 right-4 text-white/30 hover:text-white transition"
@@ -243,28 +272,28 @@ function OpportunityDetail({
         </button>
 
         <div className="flex items-center gap-3 mb-4">
-          <ScoreBadge score={opp.total_score} />
-          <BusinessModelTag model={opp.recommended_business_model} />
-          {opp.category && (
+          <ScoreBadge score={data.total_score} />
+          <BusinessModelTag model={data.recommended_business_model} />
+          {data.category && (
             <span className="text-xs text-white/30 bg-white/5 px-2 py-0.5 rounded">
-              {opp.category}
+              {data.category}
             </span>
           )}
         </div>
 
-        <h2 className="text-2xl font-bold mb-2">{opp.title}</h2>
-        <p className="text-white/60 mb-6">{opp.problem_statement}</p>
+        <h2 className="text-2xl font-bold mb-2">{data.title}</h2>
+        <p className="text-white/60 mb-6">{data.problem_statement}</p>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
           <div className="glass-card p-3 text-center">
             <div className="text-xs text-white/30 mb-1">Volume</div>
-            <div className="text-lg font-bold">{opp.volume}</div>
+            <div className="text-lg font-bold">{data.volume}</div>
             <div className="text-xs text-white/20">mentions</div>
           </div>
           <div className="glass-card p-3 text-center">
             <div className="text-xs text-white/30 mb-1">Urgency</div>
             <div className="text-lg font-bold text-orange-400">
-              {(opp.urgency_score * 100).toFixed(0)}%
+              {(data.urgency_score * 100).toFixed(0)}%
             </div>
           </div>
           <div className="glass-card p-3 text-center">
@@ -272,17 +301,17 @@ function OpportunityDetail({
             <div
               className={clsx(
                 "text-lg font-bold",
-                opp.sentiment_score < 0 ? "text-red-400" : "text-green-400"
+                data.sentiment_score < 0 ? "text-red-400" : "text-green-400"
               )}
             >
-              {opp.sentiment_score > 0 ? "+" : ""}
-              {opp.sentiment_score.toFixed(2)}
+              {data.sentiment_score > 0 ? "+" : ""}
+              {data.sentiment_score.toFixed(2)}
             </div>
           </div>
           <div className="glass-card p-3 text-center">
             <div className="text-xs text-white/30 mb-1">WTP</div>
             <div className="text-lg font-bold text-gold-400">
-              {opp.willingness_to_pay || "Unclear"}
+              {data.willingness_to_pay || "Unclear"}
             </div>
           </div>
         </div>
@@ -291,12 +320,12 @@ function OpportunityDetail({
         <div className="mb-6">
           <div className="flex justify-between text-xs text-white/30 mb-1">
             <span>Confidence</span>
-            <span>{(opp.confidence_score * 100).toFixed(0)}%</span>
+            <span>{(data.confidence_score * 100).toFixed(0)}%</span>
           </div>
           <div className="h-2 rounded-full bg-white/5 overflow-hidden">
             <div
               className="h-full rounded-full bg-gradient-to-r from-brand-500 to-gold-400"
-              style={{ width: `${opp.confidence_score * 100}%` }}
+              style={{ width: `${data.confidence_score * 100}%` }}
             />
           </div>
         </div>
@@ -319,28 +348,117 @@ function OpportunityDetail({
           </div>
         )}
 
-        {opp.competitor_weaknesses && (
+        {data.competitor_weaknesses && (
           <div className="mb-6">
             <h4 className="text-sm font-semibold text-white/60 mb-2">
               Competitor Weaknesses
             </h4>
             <p className="text-sm text-white/40 glass-card p-3">
-              {opp.competitor_weaknesses}
+              {data.competitor_weaknesses}
             </p>
           </div>
         )}
 
-        {opp.target_audience && (
+        {data.target_audience && (
           <div className="mb-6">
             <h4 className="text-sm font-semibold text-white/60 mb-2">
               Target Audience
             </h4>
-            <p className="text-sm text-white/40">{opp.target_audience}</p>
+            <p className="text-sm text-white/40">{data.target_audience}</p>
           </div>
         )}
 
+        {/* Evidence / Source Comments */}
+        <div className="mb-6">
+          <h4 className="text-sm font-semibold text-white/60 mb-3 flex items-center gap-2">
+            <MessageSquare className="w-4 h-4" />
+            Source Evidence
+            {comments.length > 0 && (
+              <span className="text-xs font-normal text-white/30 bg-white/5 px-2 py-0.5 rounded-full">
+                {comments.length} comment{comments.length !== 1 ? "s" : ""}
+              </span>
+            )}
+          </h4>
+
+          {loadingDetail ? (
+            <div className="flex items-center justify-center py-6">
+              <Loader2 className="w-5 h-5 text-brand-400 animate-spin" />
+              <span className="ml-2 text-xs text-white/30">Loading evidence...</span>
+            </div>
+          ) : comments.length === 0 ? (
+            <p className="text-xs text-white/20 glass-card p-4 text-center">
+              No source comments linked yet. Run Scrape + Analyze to collect evidence.
+            </p>
+          ) : (
+            <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
+              {comments.map((comment) => {
+                const isPost = comment.content.startsWith("[Post]");
+                const displayContent = isPost
+                  ? comment.content.slice(7)
+                  : comment.content;
+
+                return (
+                  <div
+                    key={comment.id}
+                    className="glass-card p-4 border-l-2 border-brand-500/30 hover:border-brand-400/60 transition"
+                  >
+                    <div className="flex items-center gap-2 mb-2 flex-wrap">
+                      {comment.source_name && (
+                        <span className="text-xs px-2 py-0.5 rounded-full bg-brand-500/15 text-brand-300 font-medium">
+                          {comment.source_name}
+                        </span>
+                      )}
+                      {isPost && (
+                        <span className="text-xs px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300">
+                          Post
+                        </span>
+                      )}
+                      {comment.author && (
+                        <span className="text-xs text-white/30">
+                          u/{comment.author}
+                        </span>
+                      )}
+                      <span className="text-xs text-white/20 flex items-center gap-0.5">
+                        <ArrowUpRight className="w-3 h-3" />
+                        {comment.upvotes}
+                      </span>
+                      {comment.timestamp && (
+                        <span className="text-xs text-white/15">
+                          {new Date(comment.timestamp).toLocaleDateString()}
+                        </span>
+                      )}
+                    </div>
+
+                    {comment.parent_title && (
+                      <div className="text-xs text-white/25 mb-1.5 truncate italic">
+                        Re: {comment.parent_title}
+                      </div>
+                    )}
+
+                    <p className="text-sm text-white/50 leading-relaxed line-clamp-4">
+                      {displayContent}
+                    </p>
+
+                    {comment.url && (
+                      <a
+                        href={comment.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 mt-2 text-xs text-brand-400 hover:text-brand-300 transition"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        View on Reddit
+                      </a>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         <div className="text-xs text-white/20 text-right">
-          Discovered: {new Date(opp.created_at).toLocaleDateString()}
+          Discovered: {new Date(data.created_at).toLocaleDateString()}
         </div>
       </div>
     </div>
@@ -426,6 +544,9 @@ export default function DashboardPage() {
             "AppIdeas",
             "SomebodyMakeThis",
             "indiehackers",
+            "smallbusiness",
+            "Lightbulb",
+            "startup_ideas",
           ],
           limit: 50,
         }),

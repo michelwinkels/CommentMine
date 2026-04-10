@@ -10,7 +10,7 @@ export async function GET(
   if (!opp) {
     return NextResponse.json({ detail: "Not found" }, { status: 404 });
   }
-  return NextResponse.json({ ...opp, comments: [] });
+  return NextResponse.json({ ...opp, comments: opp.comments || [] });
 }
 
 export async function PATCH(
