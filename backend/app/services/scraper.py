@@ -132,6 +132,31 @@ def _contains_signal(text: str, subreddit: str = "") -> bool:
     return any(kw in lower for kw in SIGNAL_KEYWORDS)
 
 
+def parse_reddit_url(url: str) -> dict:
+    """Parse a Reddit URL and return type + identifiers.
+    Supports:
+      - Post URLs: reddit.com/r/{sub}/comments/{id}/...
+      - Subreddit URLs: reddit.com/r/{sub}
+    Returns dict with 'type' ('post' | 'subreddit'), 'subreddit', and optionally 'post_id'.
+    """
+    import re
+    url = url.strip().rstrip("/")
+    # Normalize old.reddit, www.reddit, etc.
+    url = re.sub(r"https?://(old\.|www\.|new\.)?reddit\.com", "https://www.reddit.com", url)
+
+    # Post URL: /r/{sub}/comments/{post_id}/...
+    m = re.search(r"/r/([^/]+)/comments/([^/]+)", url)
+    if m:
+        return {"type": "post", "subreddit": m.group(1), "post_id": m.group(2)}
+
+    # Subreddit URL: /r/{sub}
+    m = re.search(r"/r/([^/]+)", url)
+    if m:
+        return {"type": "subreddit", "subreddit": m.group(1)}
+
+    return {"type": "unknown"}
+
+
 class RedditScraper:
     """Scrapes Reddit using PRAW (authenticated) or public JSON API (unauthenticated)."""
 
@@ -372,6 +397,127 @@ class RedditScraper:
 
         db.commit()
         logger.info(f"Scraped {count} new signal items from r/{subreddit_name} (JSON API)")
+        return count
+
+    async def scrape_url(self, db: Session, url: str) -> dict:
+        """Scrape a specific Reddit URL (post or subreddit).
+        Returns dict with counts and info."""
+        parsed = parse_reddit_url(url)
+        if parsed["type"] == "unknown":
+            return {"error": "Could not parse Reddit URL. Use a post or subreddit URL.", "comments_scraped": 0}
+
+        if parsed["type"] == "subreddit":
+            count = await self.scrape_subreddit(db, parsed["subreddit"], limit=50)
+            return {
+                "comments_scraped": count,
+                "subreddit": parsed["subreddit"],
+                "url_type": "subreddit",
+            }
+
+        # It's a post URL — scrape that specific post + its comments
+        return await self._scrape_single_post(db, parsed["subreddit"], parsed["post_id"])
+
+    async def _scrape_single_post(self, db: Session, subreddit_name: str, post_id: str) -> dict:
+        """Scrape a single Reddit post and all its comments (no signal filter)."""
+        headers = {"User-Agent": settings.reddit_user_agent}
+        source = self._ensure_source(db, subreddit_name)
+        count = 0
+
+        post_url = f"https://www.reddit.com/r/{subreddit_name}/comments/{post_id}.json?limit=200&sort=top"
+        async with httpx.AsyncClient(follow_redirects=True) as client:
+            try:
+                resp = await client.get(post_url, headers=headers, timeout=15)
+                if resp.status_code != 200:
+                    return {"error": f"Reddit returned {resp.status_code}", "comments_scraped": 0}
+                data = resp.json()
+            except Exception as e:
+                return {"error": str(e), "comments_scraped": 0}
+
+        if not data or len(data) < 1:
+            return {"error": "No data returned", "comments_scraped": 0}
+
+        # Save the post itself
+        post_data = data[0].get("data", {}).get("children", [{}])[0].get("data", {})
+        post_title = post_data.get("title", "")
+        selftext = post_data.get("selftext", "")
+        post_permalink = post_data.get("permalink", "")
+
+        if selftext and len(selftext) >= 20:
+            ext_id = f"reddit_post_{post_id}"
+            existing = db.query(RawComment).filter(RawComment.external_id == ext_id).first()
+            if not existing:
+                created_utc = post_data.get("created_utc")
+                raw = RawComment(
+                    source_id=source.id,
+                    external_id=ext_id,
+                    content=f"[Post] {selftext[:5000]}",
+                    author=post_data.get("author"),
+                    url=f"https://reddit.com{post_permalink}",
+                    upvotes=post_data.get("score", 0),
+                    parent_title=post_title[:500],
+                    timestamp=(
+                        datetime.datetime.utcfromtimestamp(created_utc)
+                        if created_utc else None
+                    ),
+                )
+                db.add(raw)
+                count += 1
+
+        # Save all comments (no signal filter — user explicitly chose this URL)
+        if len(data) >= 2:
+            comments = data[1].get("data", {}).get("children", [])
+            count += self._save_comments_recursive(db, source, comments, post_title)
+
+        db.commit()
+        logger.info(f"Scraped {count} items from Reddit post {post_id}")
+        return {
+            "comments_scraped": count,
+            "subreddit": subreddit_name,
+            "post_title": post_title[:200],
+            "url_type": "post",
+        }
+
+    def _save_comments_recursive(
+        self, db: Session, source: Source, children: list, post_title: str, depth: int = 0
+    ) -> int:
+        """Recursively save comments from a Reddit post. No signal filter."""
+        if depth > 5:
+            return 0
+        count = 0
+        for c in children:
+            if c.get("kind") != "t1":
+                continue
+            cdata = c.get("data", {})
+            body = cdata.get("body", "")
+            if not body or len(body) < 15:
+                continue
+
+            ext_id = f"reddit_{cdata.get('id', '')}"
+            existing = db.query(RawComment).filter(RawComment.external_id == ext_id).first()
+            if not existing:
+                created_utc = cdata.get("created_utc")
+                raw = RawComment(
+                    source_id=source.id,
+                    external_id=ext_id,
+                    content=body[:5000],
+                    author=cdata.get("author"),
+                    url=f"https://reddit.com{cdata.get('permalink', '')}",
+                    upvotes=cdata.get("score", 0),
+                    parent_title=post_title[:500],
+                    timestamp=(
+                        datetime.datetime.utcfromtimestamp(created_utc)
+                        if created_utc else None
+                    ),
+                )
+                db.add(raw)
+                count += 1
+
+            # Recurse into replies
+            replies = cdata.get("replies")
+            if isinstance(replies, dict):
+                reply_children = replies.get("data", {}).get("children", [])
+                count += self._save_comments_recursive(db, source, reply_children, post_title, depth + 1)
+
         return count
 
     def _ensure_source(self, db: Session, subreddit_name: str) -> Source:

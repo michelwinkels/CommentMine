@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   BarChart3,
   Brain,
+  Link,
   Loader2,
   MessageSquare,
   RefreshCw,
@@ -523,6 +524,8 @@ export default function DashboardPage() {
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [selectedNiche, setSelectedNiche] = useState("general");
   const [showNicheMenu, setShowNicheMenu] = useState(false);
+  const [redditUrl, setRedditUrl] = useState("");
+  const [scrapingUrl, setScrapingUrl] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -592,6 +595,41 @@ export default function DashboardPage() {
     }
   };
 
+  const handleScrapeUrl = async () => {
+    const url = redditUrl.trim();
+    if (!url) return;
+    if (!url.includes("reddit.com/")) {
+      setStatusMessage("✗ Enter a valid Reddit URL (e.g. reddit.com/r/...)");
+      return;
+    }
+    setScrapingUrl(true);
+    setStatusMessage(null);
+    try {
+      const result = await fetchJSON<any>("/scrape/url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+      });
+      if (result.error) {
+        setStatusMessage(`✗ ${result.error}`);
+      } else {
+        const label =
+          result.url_type === "post"
+            ? `post "${result.post_title?.slice(0, 60) || ""}"`
+            : `r/${result.subreddit}`;
+        setStatusMessage(
+          `✓ Scraped ${result.comments_scraped} comments from ${label} (${result.duration_seconds}s)`
+        );
+        setRedditUrl("");
+      }
+      await loadData();
+    } catch (err: any) {
+      setStatusMessage("✗ URL scrape failed — check backend logs");
+    } finally {
+      setScrapingUrl(false);
+    }
+  };
+
   // Error / loading states
   if (loading) {
     return (
@@ -631,7 +669,7 @@ export default function DashboardPage() {
   return (
     <div className="p-8">
       {/* Header */}
-      <div className="flex items-center justify-between mb-8">
+      <div className="flex items-center justify-between mb-4">
         <div>
           <h1 className="text-2xl font-bold">Dashboard</h1>
           <p className="text-sm text-white/40">
@@ -642,7 +680,7 @@ export default function DashboardPage() {
           {statusMessage && (
             <span
               className={clsx(
-                "text-xs px-3 py-1.5 rounded-lg",
+                "text-xs px-3 py-1.5 rounded-lg max-w-sm truncate",
                 statusMessage.startsWith("✓")
                   ? "bg-green-500/10 text-green-400"
                   : "bg-red-500/10 text-red-400"
@@ -717,6 +755,35 @@ export default function DashboardPage() {
             Analyze Comments
           </button>
         </div>
+      </div>
+
+      {/* Reddit URL input row */}
+      <div className="flex items-center gap-2 mb-8">
+        <div className="relative flex-1 max-w-xl">
+          <Link className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30" />
+          <input
+            type="text"
+            value={redditUrl}
+            onChange={(e) => setRedditUrl(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleScrapeUrl();
+            }}
+            placeholder="Paste a Reddit URL (post or subreddit)..."
+            className="w-full bg-white/5 border border-white/10 rounded-lg pl-9 pr-3 py-2 text-sm text-white placeholder-white/30 focus:outline-none focus:border-brand-500 transition"
+          />
+        </div>
+        <button
+          onClick={handleScrapeUrl}
+          disabled={scrapingUrl || !redditUrl.trim()}
+          className="flex items-center gap-2 px-4 py-2 rounded-lg glass hover:bg-white/10 text-sm font-medium transition disabled:opacity-50"
+        >
+          {scrapingUrl ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <ExternalLink className="w-4 h-4" />
+          )}
+          Scrape URL
+        </button>
       </div>
 
       {/* Stats Grid */}

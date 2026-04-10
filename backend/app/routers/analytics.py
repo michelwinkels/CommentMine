@@ -9,6 +9,7 @@ from app.database import get_db
 from app.models import Opportunity, RawComment, Source
 from app.schemas import (
     DashboardStats, ScrapeRequest, ScrapeResult,
+    ScrapeUrlRequest, ScrapeUrlResult,
     AnalyzeRequest, AnalyzeResult,
 )
 from app.services.scraper import RedditScraper, NICHE_CONFIGS, get_niche_list
@@ -110,6 +111,19 @@ async def scrape_reddit(request: ScrapeRequest, db: Session = Depends(get_db)):
         comments_scraped=total,
         source="reddit",
         duration_seconds=round(time.time() - start, 2),
+    )
+
+
+@router.post("/scrape/url", response_model=ScrapeUrlResult)
+async def scrape_url(request: ScrapeUrlRequest, db: Session = Depends(get_db)):
+    """Scrape a specific Reddit URL (post or subreddit)."""
+    import time
+    start = time.time()
+    scraper = RedditScraper()
+    result = await scraper.scrape_url(db, request.url)
+    return ScrapeUrlResult(
+        duration_seconds=round(time.time() - start, 2),
+        **result,
     )
 
 

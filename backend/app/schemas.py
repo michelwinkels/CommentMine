@@ -115,6 +115,19 @@ class ScrapeResult(BaseModel):
     duration_seconds: float
 
 
+class ScrapeUrlRequest(BaseModel):
+    url: str = Field(..., description="Reddit URL to scrape (post or subreddit)")
+
+
+class ScrapeUrlResult(BaseModel):
+    comments_scraped: int
+    url_type: Optional[str] = None
+    subreddit: Optional[str] = None
+    post_title: Optional[str] = None
+    error: Optional[str] = None
+    duration_seconds: float
+
+
 class AnalyzeRequest(BaseModel):
     max_comments: int = Field(default=50, ge=1, le=2000)
 
