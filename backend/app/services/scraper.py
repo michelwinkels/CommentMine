@@ -54,6 +54,74 @@ IDEA_SUBREDDITS = {
     "ineedthis", "productideas",
 }
 
+# ---------- Niche configurations ----------
+NICHE_CONFIGS: dict[str, dict] = {
+    "saas": {
+        "label": "SaaS & Software",
+        "subreddits": ["SaaS", "startups", "indiehackers", "startup_ideas", "microsaas"],
+        "search_queries": ["saas idea", "software tool", "build a saas", "saas problem", "subscription software"],
+    },
+    "ecommerce": {
+        "label": "E-commerce & Retail",
+        "subreddits": ["ecommerce", "shopify", "FulfillmentByAmazon", "dropship", "Etsy"],
+        "search_queries": ["ecommerce problem", "online store pain", "shopify issue", "selling online", "dropshipping"],
+    },
+    "health": {
+        "label": "Health & Fitness",
+        "subreddits": ["HealthIT", "fitnessindustry", "supplements", "nutrition", "wellness"],
+        "search_queries": ["health app", "fitness tool", "wellness startup", "health tracking", "patient portal"],
+    },
+    "fintech": {
+        "label": "FinTech & Finance",
+        "subreddits": ["fintech", "personalfinance", "smallbusiness", "Bookkeeping", "tax"],
+        "search_queries": ["fintech idea", "finance app", "invoicing problem", "payment tool", "accounting software"],
+    },
+    "education": {
+        "label": "Education & Learning",
+        "subreddits": ["edtech", "learnprogramming", "languagelearning", "OnlineEducation", "Teachers"],
+        "search_queries": ["edtech idea", "learning platform", "course builder", "education app", "tutoring tool"],
+    },
+    "realestate": {
+        "label": "Real Estate & PropTech",
+        "subreddits": ["realestateinvesting", "Landlord", "realestatetechnology", "CommercialRealEstate", "proptech"],
+        "search_queries": ["proptech idea", "real estate tool", "property management", "landlord software", "tenant app"],
+    },
+    "food": {
+        "label": "Food & Restaurants",
+        "subreddits": ["restaurateur", "foodtrucks", "KitchenConfidential", "foodstartups", "BarOwners"],
+        "search_queries": ["restaurant software", "food delivery problem", "kitchen management", "menu app", "food startup"],
+    },
+    "marketing": {
+        "label": "Marketing & Growth",
+        "subreddits": ["marketing", "SEO", "socialmedia", "PPC", "GrowthHacking"],
+        "search_queries": ["marketing tool", "seo problem", "social media automation", "lead generation", "growth hack"],
+    },
+    "freelancing": {
+        "label": "Freelancing & Remote Work",
+        "subreddits": ["freelance", "upwork", "digitalnomad", "WorkOnline", "remotework"],
+        "search_queries": ["freelance tool", "client management", "invoicing freelancer", "remote work problem", "freelance platform"],
+    },
+    "ai": {
+        "label": "AI & Automation",
+        "subreddits": ["artificial", "MachineLearning", "ChatGPT", "AutomateYourself", "ArtificialInteligence"],
+        "search_queries": ["ai tool idea", "automation problem", "ai startup", "llm application", "ai workflow"],
+    },
+    "general": {
+        "label": "General (all startup subs)",
+        "subreddits": [
+            "SaaS", "startups", "Entrepreneur", "AppIdeas",
+            "SomebodyMakeThis", "indiehackers", "smallbusiness",
+            "Lightbulb", "startup_ideas",
+        ],
+        "search_queries": [],
+    },
+}
+
+
+def get_niche_list() -> list[dict]:
+    """Return list of available niches for the frontend."""
+    return [{"key": k, "label": v["label"]} for k, v in NICHE_CONFIGS.items()]
+
 
 def _contains_signal(text: str, subreddit: str = "") -> bool:
     """Check if text contains product-wish signals.
@@ -84,13 +152,15 @@ class RedditScraper:
                 self.use_praw = False
 
     async def scrape_subreddit(
-        self, db: Session, subreddit_name: str, limit: int = 100
+        self, db: Session, subreddit_name: str, limit: int = 100,
+        search_queries: list[str] | None = None,
     ) -> int:
         """Scrape a subreddit for comments AND posts containing product-wish signals.
+        Optionally also searches within the subreddit for niche-specific queries.
         Returns count of new items saved."""
         if self.use_praw:
             return self._scrape_with_praw(db, subreddit_name, limit)
-        return await self._scrape_with_json_api(db, subreddit_name, limit)
+        return await self._scrape_with_json_api(db, subreddit_name, limit, search_queries)
 
     def _scrape_with_praw(self, db: Session, subreddit_name: str, limit: int) -> int:
         subreddit = self.reddit.subreddit(subreddit_name)
@@ -150,10 +220,12 @@ class RedditScraper:
         return count
 
     async def _scrape_with_json_api(
-        self, db: Session, subreddit_name: str, limit: int
+        self, db: Session, subreddit_name: str, limit: int,
+        search_queries: list[str] | None = None,
     ) -> int:
         """Fallback: use Reddit's public JSON endpoints (no auth needed).
-        Scrapes hot + new + top to maximize coverage."""
+        Scrapes hot + new + top to maximize coverage.
+        If search_queries provided, also searches within the subreddit."""
         count = 0
         headers = {"User-Agent": settings.reddit_user_agent}
         source = self._ensure_source(db, subreddit_name)
@@ -161,24 +233,47 @@ class RedditScraper:
 
         sort_methods = ["hot", "new", "top"]
 
+        # Build list of URLs to fetch: sort-based + search-based
+        fetch_urls: list[str] = []
+        for sort in sort_methods:
+            extra = "&t=month" if sort == "top" else ""
+            fetch_urls.append(
+                f"https://www.reddit.com/r/{subreddit_name}/{sort}.json?limit={per_sort}{extra}"
+            )
+        # Add search queries for niche-targeted scraping
+        if search_queries:
+            per_query = min(limit // len(search_queries) + 1, 15)
+            for query in search_queries[:5]:  # max 5 queries
+                encoded_q = query.replace(" ", "+")
+                fetch_urls.append(
+                    f"https://www.reddit.com/r/{subreddit_name}/search.json?q={encoded_q}&restrict_sr=on&sort=relevance&t=year&limit={per_query}"
+                )
+
         async with httpx.AsyncClient(follow_redirects=True) as client:
             seen_post_ids = set()
+            blocked_count = 0
 
-            for sort in sort_methods:
-                extra = "&t=month" if sort == "top" else ""
-                url = f"https://www.reddit.com/r/{subreddit_name}/{sort}.json?limit={per_sort}{extra}"
+            for url in fetch_urls:
+                # Skip remaining URLs if Reddit is consistently blocking
+                if blocked_count >= 5:
+                    logger.info(f"Skipping remaining URLs for r/{subreddit_name} — Reddit rate limiting")
+                    break
 
                 try:
                     resp = await client.get(url, headers=headers, timeout=15)
+                    _track_response(resp.status_code)
                     if resp.status_code == 429:
-                        logger.warning(f"Rate limited on r/{subreddit_name}/{sort}, pausing...")
+                        logger.warning(f"Rate limited on r/{subreddit_name}, pausing...")
                         await _rate_limit(3.0)
+                        blocked_count += 1
                         continue
                     if resp.status_code != 200:
-                        logger.warning(f"Reddit JSON API returned {resp.status_code} for r/{subreddit_name}/{sort}")
+                        if resp.status_code == 403:
+                            blocked_count += 1
+                        logger.warning(f"Reddit returned {resp.status_code} for {url.split('?')[0].split('reddit.com')[1]}")
                         continue
                 except Exception as e:
-                    logger.warning(f"Failed to fetch r/{subreddit_name}/{sort}: {e}")
+                    logger.warning(f"Failed to fetch {url}: {e}")
                     continue
 
                 data = resp.json()
@@ -229,6 +324,7 @@ class RedditScraper:
                     await _rate_limit()
                     try:
                         cresp = await client.get(comments_url, headers=headers, timeout=15)
+                        _track_response(cresp.status_code)
                         if cresp.status_code != 200:
                             continue
                         comment_data = cresp.json()
@@ -298,14 +394,27 @@ class RedditScraper:
 
 
 _last_request_time = 0.0
+_consecutive_403s = 0
 
 
-async def _rate_limit(min_delay: float = 1.0):
+async def _rate_limit(min_delay: float = 2.0):
     """Simple rate limiter for Reddit JSON API."""
-    global _last_request_time
+    global _last_request_time, _consecutive_403s
+    # Back off more aggressively after repeated 403s
+    if _consecutive_403s > 2:
+        min_delay = max(min_delay, 5.0)
     now = time.time()
     diff = now - _last_request_time
     if diff < min_delay:
         import asyncio
         await asyncio.sleep(min_delay - diff)
     _last_request_time = time.time()
+
+
+def _track_response(status_code: int):
+    """Track 403 responses to adjust rate limiting."""
+    global _consecutive_403s
+    if status_code == 403:
+        _consecutive_403s += 1
+    else:
+        _consecutive_403s = 0

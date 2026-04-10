@@ -106,6 +106,7 @@ class ScrapeRequest(BaseModel):
         description="Subreddits to scrape",
     )
     limit: int = Field(default=100, ge=1, le=500)
+    niche: Optional[str] = Field(default=None, description="Niche key to use for targeted scraping")
 
 
 class ScrapeResult(BaseModel):

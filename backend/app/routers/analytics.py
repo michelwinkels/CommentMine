@@ -11,11 +11,17 @@ from app.schemas import (
     DashboardStats, ScrapeRequest, ScrapeResult,
     AnalyzeRequest, AnalyzeResult,
 )
-from app.services.scraper import RedditScraper
+from app.services.scraper import RedditScraper, NICHE_CONFIGS, get_niche_list
 from app.services.analyzer import analyze_unprocessed_comments
 from app.services.seed import seed_demo_data
 
 router = APIRouter(prefix="/api", tags=["analytics"])
+
+
+@router.get("/niches")
+def list_niches():
+    """Return available niches for the scrape UI."""
+    return get_niche_list()
 
 
 @router.get("/analytics/dashboard", response_model=DashboardStats)
@@ -87,8 +93,19 @@ async def scrape_reddit(request: ScrapeRequest, db: Session = Depends(get_db)):
     start = time.time()
     scraper = RedditScraper()
     total = 0
-    for sub in request.subreddits:
-        total += await scraper.scrape_subreddit(db, sub, limit=request.limit)
+
+    # If niche is specified, override subreddits and add search queries
+    subreddits = request.subreddits
+    search_queries: list[str] | None = None
+    if request.niche and request.niche in NICHE_CONFIGS:
+        niche_cfg = NICHE_CONFIGS[request.niche]
+        subreddits = niche_cfg["subreddits"]
+        search_queries = niche_cfg.get("search_queries") or None
+
+    for sub in subreddits:
+        total += await scraper.scrape_subreddit(
+            db, sub, limit=request.limit, search_queries=search_queries
+        )
     return ScrapeResult(
         comments_scraped=total,
         source="reddit",

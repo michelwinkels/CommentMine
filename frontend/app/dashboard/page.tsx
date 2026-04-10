@@ -14,8 +14,24 @@ import {
   Zap,
   ChevronDown,
   ExternalLink,
+  Target,
 } from "lucide-react";
 import clsx from "clsx";
+
+// ---------- Niche definitions ----------
+const NICHES = [
+  { key: "general", label: "General (all startup subs)" },
+  { key: "saas", label: "SaaS & Software" },
+  { key: "ecommerce", label: "E-commerce & Retail" },
+  { key: "health", label: "Health & Fitness" },
+  { key: "fintech", label: "FinTech & Finance" },
+  { key: "education", label: "Education & Learning" },
+  { key: "realestate", label: "Real Estate & PropTech" },
+  { key: "food", label: "Food & Restaurants" },
+  { key: "marketing", label: "Marketing & Growth" },
+  { key: "freelancing", label: "Freelancing & Remote Work" },
+  { key: "ai", label: "AI & Automation" },
+] as const;
 
 // ---------- Types ----------
 interface Comment {
@@ -505,6 +521,8 @@ export default function DashboardPage() {
   const [error, setError] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState("total_score");
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [selectedNiche, setSelectedNiche] = useState("general");
+  const [showNicheMenu, setShowNicheMenu] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
@@ -531,28 +549,20 @@ export default function DashboardPage() {
 
   const handleScrape = async () => {
     setScraping(true);
+    setShowNicheMenu(false);
     setStatusMessage(null);
+    const nicheLabel = NICHES.find((n) => n.key === selectedNiche)?.label || selectedNiche;
     try {
       const result = await fetchJSON<any>("/scrape/reddit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          subreddits: [
-            "SaaS",
-            "startups",
-            "Entrepreneur",
-            "AppIdeas",
-            "SomebodyMakeThis",
-            "indiehackers",
-            "smallbusiness",
-            "Lightbulb",
-            "startup_ideas",
-          ],
+          niche: selectedNiche,
           limit: 50,
         }),
       });
       setStatusMessage(
-        `✓ Scraped ${result.comments_scraped} comments in ${result.duration_seconds}s`
+        `✓ ${nicheLabel}: scraped ${result.comments_scraped} comments in ${result.duration_seconds}s`
       );
       await loadData();
     } catch (err: any) {
@@ -641,18 +651,59 @@ export default function DashboardPage() {
               {statusMessage}
             </span>
           )}
-          <button
-            onClick={handleScrape}
-            disabled={scraping}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg glass hover:bg-white/10 text-sm font-medium transition disabled:opacity-50"
-          >
-            {scraping ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <Search className="w-4 h-4" />
+          <div className="relative">
+            <div className="flex items-center">
+              <button
+                onClick={handleScrape}
+                disabled={scraping}
+                className="flex items-center gap-2 px-4 py-2 rounded-l-lg glass hover:bg-white/10 text-sm font-medium transition disabled:opacity-50"
+              >
+                {scraping ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Search className="w-4 h-4" />
+                )}
+                Scrape
+              </button>
+              <button
+                onClick={() => setShowNicheMenu(!showNicheMenu)}
+                className="flex items-center gap-1 px-2 py-2 rounded-r-lg glass hover:bg-white/10 text-sm font-medium transition border-l border-white/10"
+              >
+                <Target className="w-3.5 h-3.5 text-brand-400" />
+                <span className="text-xs text-white/50 max-w-[100px] truncate">
+                  {NICHES.find((n) => n.key === selectedNiche)?.label.split(" ")[0] || "General"}
+                </span>
+                <ChevronDown className="w-3 h-3 text-white/30" />
+              </button>
+            </div>
+            {showNicheMenu && (
+              <div className="absolute right-0 top-full mt-1 w-64 glass-card border border-white/10 rounded-xl py-1 z-50 shadow-2xl max-h-80 overflow-y-auto">
+                <div className="px-3 py-2 text-[10px] uppercase tracking-wider text-white/30 font-semibold">
+                  Select Niche
+                </div>
+                {NICHES.map((niche) => (
+                  <button
+                    key={niche.key}
+                    onClick={() => {
+                      setSelectedNiche(niche.key);
+                      setShowNicheMenu(false);
+                    }}
+                    className={clsx(
+                      "w-full text-left px-3 py-2 text-sm hover:bg-white/5 transition flex items-center gap-2",
+                      selectedNiche === niche.key
+                        ? "text-brand-400 bg-brand-500/5"
+                        : "text-white/60"
+                    )}
+                  >
+                    {selectedNiche === niche.key && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-brand-400" />
+                    )}
+                    {niche.label}
+                  </button>
+                ))}
+              </div>
             )}
-            Scrape Reddit
-          </button>
+          </div>
           <button
             onClick={handleAnalyze}
             disabled={analyzing}
